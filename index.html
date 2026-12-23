@@ -1,0 +1,320 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+
+    <title>Lively YouTube Visualizer</title>
+
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #000;
+        }
+
+        #player-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+
+        #player {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            left: 0;
+            top: 0;
+        }
+
+        #player iframe {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            border: 0;
+        }
+
+        #visualizer {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        #status {
+            position: fixed;
+            bottom: 15px;
+            left: 15px;
+            color: white;
+            font: 12px Arial, sans-serif;
+            opacity: 0.5;
+            z-index: 20;
+            pointer-events: none;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="player-container">
+        <div id="player"></div>
+    </div>
+
+    <canvas id="visualizer"></canvas>
+
+    <div id="status">Loading YouTube playlist...</div>
+
+    <script>
+        // =========================================
+        // CONFIGURATION
+        // =========================================
+
+        const PLAYLIST_ID = "PLVwlmsR1ojxE";
+
+        // Visualizer settings
+        const BAR_COUNT = 64;
+        const BAR_WIDTH_RATIO = 0.65;
+        const BAR_HEIGHT_MULTIPLIER = 1.0;
+
+        const VISUALIZER_COLOR = "#ffffff";
+        const VISUALIZER_OPACITY = 0.85;
+
+        // =========================================
+        // YOUTUBE PLAYER
+        // =========================================
+
+        let youtubePlayer;
+        let playerReady = false;
+
+        const status = document.getElementById("status");
+
+        const tag = document.createElement("script");
+        tag.src = "https://www.youtube.com/iframe_api";
+        document.head.appendChild(tag);
+
+        function onYouTubeIframeAPIReady() {
+
+            youtubePlayer = new YT.Player("player", {
+
+                width: "100%",
+                height: "100%",
+
+                playerVars: {
+                    autoplay: 1,
+                    controls: 0,
+                    disablekb: 1,
+                    fs: 0,
+                    playsinline: 1,
+
+                    listType: "playlist",
+                    list: PLAYLIST_ID,
+
+                    loop: 1,
+                    rel: 0,
+
+                    mute: 1,
+
+                    origin: window.location.origin
+                },
+
+                events: {
+                    onReady: onPlayerReady,
+                    onStateChange: onPlayerStateChange,
+                    onError: onPlayerError
+                }
+            });
+        }
+
+        function onPlayerReady(event) {
+
+            playerReady = true;
+
+            event.target.setLoop(true);
+            event.target.setShuffle(false);
+
+            // Start muted to improve autoplay compatibility.
+            event.target.mute();
+            event.target.playVideo();
+
+            status.textContent =
+                "Playlist loaded - waiting for playback";
+
+            // Try to unmute after the player starts.
+            setTimeout(() => {
+                if (youtubePlayer &&
+                    youtubePlayer.getPlayerState() === YT.PlayerState.PLAYING) {
+
+                    youtubePlayer.unMute();
+                    status.textContent = "Playing playlist";
+                }
+            }, 2000);
+        }
+
+        function onPlayerStateChange(event) {
+
+            if (event.data === YT.PlayerState.PLAYING) {
+                status.textContent = "Playing playlist";
+            }
+
+            if (event.data === YT.PlayerState.ENDED) {
+                youtubePlayer.playVideo();
+            }
+        }
+
+        function onPlayerError(event) {
+            status.textContent =
+                "YouTube error: " + event.data;
+            console.error("YouTube player error:", event.data);
+        }
+
+        // =========================================
+        // VISUALIZER CANVAS
+        // =========================================
+
+        const canvas = document.getElementById("visualizer");
+        const ctx = canvas.getContext("2d");
+
+        let width = 0;
+        let height = 0;
+        let audioData = new Array(128).fill(0);
+
+        function resizeCanvas() {
+
+            const dpr = window.devicePixelRatio || 1;
+
+            width = window.innerWidth;
+            height = window.innerHeight;
+
+            canvas.width = width * dpr;
+            canvas.height = height * dpr;
+
+            canvas.style.width = width + "px";
+            canvas.style.height = height + "px";
+
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        window.addEventListener("resize", resizeCanvas);
+
+        resizeCanvas();
+
+        // =========================================
+        // LIVELY AUDIO API
+        // =========================================
+
+        function livelyAudioListener(audioArray) {
+
+            if (!audioArray || !audioArray.length) return;
+
+            audioData = audioArray;
+        }
+
+        // =========================================
+        // DRAW VISUALIZER
+        // =========================================
+
+        function drawVisualizer() {
+
+            requestAnimationFrame(drawVisualizer);
+
+            ctx.clearRect(0, 0, width, height);
+
+            const centerX = width / 2;
+            const centerY = height / 2;
+
+            const barCount = BAR_COUNT;
+
+            const barWidth =
+                (width / barCount) * BAR_WIDTH_RATIO;
+
+            const gap =
+                (width / barCount) - barWidth;
+
+            ctx.fillStyle = VISUALIZER_COLOR;
+            ctx.globalAlpha = VISUALIZER_OPACITY;
+
+            // Draw mirrored audio bars from the bottom.
+            for (let i = 0; i < barCount; i++) {
+
+                const dataIndex = Math.floor(
+                    i * audioData.length / barCount
+                );
+
+                const value = Math.max(
+                    0,
+                    Math.min(1, audioData[dataIndex] || 0)
+                );
+
+                const barHeight = Math.max(
+                    2,
+                    value * height *
+                    0.35 * BAR_HEIGHT_MULTIPLIER
+                );
+
+                const x = i * (barWidth + gap);
+
+                // Bottom visualizer
+                ctx.fillRect(
+                    x,
+                    height - barHeight,
+                    barWidth,
+                    barHeight
+                );
+
+                // Top mirrored visualizer
+                ctx.fillRect(
+                    x,
+                    0,
+                    barWidth,
+                    barHeight
+                );
+            }
+
+            // Center waveform-style bars.
+            for (let i = 0; i < barCount; i++) {
+
+                const dataIndex = Math.floor(
+                    i * audioData.length / barCount
+                );
+
+                const value = Math.max(
+                    0,
+                    Math.min(1, audioData[dataIndex] || 0)
+                );
+
+                const barHeight =
+                    value * height * 0.12;
+
+                const x = i * (barWidth + gap);
+
+                ctx.fillRect(
+                    x,
+                    centerY - barHeight / 2,
+                    barWidth,
+                    barHeight
+                );
+            }
+
+            ctx.globalAlpha = 1;
+        }
+
+        drawVisualizer();
+
+    </script>
+
+</body>
+</html>
